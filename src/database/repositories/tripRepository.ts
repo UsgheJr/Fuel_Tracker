@@ -1,4 +1,5 @@
 import { supabase } from '../supabaseClient';
+import { deduplicateTrips } from '../../features/trips/services/tripDeduplicator';
 import type { Trip } from '../../shared/types';
 import type { EnrichedTrip } from '../../features/trips/services/tripMatchingService';
 import type { TablesInsert } from '../types/database.type';
@@ -42,7 +43,7 @@ export async function fetchTrips(userId: string): Promise<Trip[]> {
       throw new Error(`Impossibile caricare i viaggi: ${error.message}`);
     }
 
-    return (data as Trip[]) || [];
+    return deduplicateTrips((data as Trip[]) || []);
   } catch (err) {
     console.error('[TripRepository] Eccezione fetchTrips:', err);
     throw err;
@@ -53,14 +54,15 @@ export async function upsertTrips(trips: (Trip | EnrichedTrip)[]): Promise<void>
   if (!trips || trips.length === 0) return;
 
   try {
-    const sanitizedPayload: TablesInsert<'trips'>[] = trips.map(sanitizeTripForDatabase);
+    const uniqueTrips = deduplicateTrips(trips);
+    const sanitizedPayload: TablesInsert<'trips'>[] = uniqueTrips.map(sanitizeTripForDatabase);
 
     const { error } = await supabase
       .from('trips')
       .upsert(sanitizedPayload, { onConflict: 'id' });
 
     if (error) {
-      console.error('[TripRepository] Errore nell\'upsert dei viaggi:', error.message);
+      console.error("[TripRepository] Errore nell'upsert dei viaggi:", error.message);
       throw new Error(`Impossibile salvare i viaggi nel database: ${error.message}`);
     }
   } catch (err) {

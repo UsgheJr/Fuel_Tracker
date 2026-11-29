@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { Trip, RefuelBox } from '../../../shared/types';
 import { DEFAULT_CATEGORIES } from '../../../shared/types/categories';
 import { enrichTripsWithCosts } from '../../trips/services/tripMatchingService';
@@ -8,6 +8,11 @@ import { useAuth } from '../../auth/hooks/useAuth';
 import { useMasterSync } from '../../sync/hooks/useMasterSync';
 import { useReimbursements } from '../../reimbursements/hooks/useReimbursements';
 import { tripMatchesRefuelBox } from '../../reimbursements/services/reimbursementCalculator';
+import {
+  deduplicateTrips,
+  getTripFingerprint,
+  mergeTripsWithPriority,
+} from '../../trips/services/tripDeduplicator';
 
 export function useAppController() {
   const { session, user, isLoading: loadingSession, signOut } = useAuth();
@@ -48,6 +53,17 @@ export function useAppController() {
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(false);
 
+  const latestStateRef = useRef({
+    trips,
+    hasPendingTrips,
+    hasPendingRefuels,
+  });
+  latestStateRef.current = {
+    trips,
+    hasPendingTrips,
+    hasPendingRefuels,
+  };
+
   // Riconciliazione dati cloud -> locale all'avvio o al cambio utente
   useEffect(() => {
     if (!userId) {
@@ -55,6 +71,8 @@ export function useAppController() {
       setRefuelBoxes([]);
       return;
     }
+
+    let isCancelled = false;
 
     async function loadDataFromCloud(currentUserId: string) {
       setIsLoadingDb(true);
@@ -64,20 +82,40 @@ export function useAppController() {
           fetchRefuels(currentUserId),
         ]);
 
-        if (!hasPendingTrips) {
-          setTrips(cloudTrips);
+        if (isCancelled) return;
+
+        const {
+          trips: currentLocalTrips,
+          hasPendingTrips: pendingTrips,
+          hasPendingRefuels: pendingRefuels,
+        } = latestStateRef.current;
+
+        const cleanCloudTrips = deduplicateTrips(cloudTrips);
+        if (!pendingTrips) {
+          setTrips(cleanCloudTrips);
+        } else {
+          setTrips(mergeTripsWithPriority(cleanCloudTrips, currentLocalTrips));
         }
-        if (!hasPendingRefuels) {
+
+        if (!pendingRefuels) {
           setRefuelBoxes(cloudBoxes);
         }
       } catch (err) {
-        console.error('[AppController] Errore caricamento dati da Supabase:', err);
+        if (!isCancelled) {
+          console.error('[AppController] Errore caricamento dati da Supabase:', err);
+        }
       } finally {
-        setIsLoadingDb(false);
+        if (!isCancelled) {
+          setIsLoadingDb(false);
+        }
       }
     }
 
     void loadDataFromCloud(userId);
+
+    return () => {
+      isCancelled = true;
+    };
   }, [userId, setTrips, setRefuelBoxes]);
 
   const enrichedTrips = useMemo(() => {
@@ -124,7 +162,7 @@ export function useAppController() {
     );
   }, [selectedCategory, selectedBoxId, searchText, startDate, endDate]);
 
-  // Gestione Rimborsi Lavoro (4 livelli di granularità)
+  // Gestione Rimborsi Lavoro (5 livelli di granularità)
   const {
     summary: reimbursementSummary,
     filteredPendingSummary: filteredReimbursementSummary,
@@ -153,17 +191,28 @@ export function useAppController() {
 
   const handleImportParsed = useCallback(
     (parsedTrips: Trip[]) => {
-      addBatchTripsLocal(parsedTrips);
+      const existingFingerprints = new Set(trips.map(getTripFingerprint));
+      const uniqueBatch = deduplicateTrips(parsedTrips).filter(
+        (t) => !existingFingerprints.has(getTripFingerprint(t))
+      );
+      if (uniqueBatch.length > 0) {
+        addBatchTripsLocal(uniqueBatch);
+      }
     },
-    [addBatchTripsLocal]
+    [trips, addBatchTripsLocal]
   );
 
   const handleAddManualTrip = useCallback(
     (newTrip: Trip) => {
-      addTripLocal(newTrip);
+      const exists = trips.some(
+        (t) => getTripFingerprint(t) === getTripFingerprint(newTrip)
+      );
+      if (!exists) {
+        addTripLocal(newTrip);
+      }
       setIsManualModalOpen(false);
     },
-    [addTripLocal]
+    [trips, addTripLocal]
   );
 
   const handleAddRefuelBox = useCallback(
@@ -221,6 +270,7 @@ export function useAppController() {
     reimburseSingleTrip,
     reimburseSelectedTrips,
     reimburseByRefuelBox,
+    reimburseUpToDate,
     reimburseFilteredPeriod,
     handleImportParsed,
     handleAddManualTrip,
@@ -228,6 +278,5 @@ export function useAppController() {
     handleUpdateRefuelBox,
     handleDeleteMultiple,
     enrichedTrips,
-    reimburseUpToDate
   };
 }
