@@ -7,7 +7,6 @@ import { fetchRefuels } from '../../../database/repositories/refuelRepository';
 import { useAuth } from '../../auth/hooks/useAuth';
 import { useMasterSync } from '../../sync/hooks/useMasterSync';
 import { useReimbursements } from '../../reimbursements/hooks/useReimbursements';
-import { tripMatchesRefuelBox } from '../../reimbursements/services/reimbursementCalculator';
 import {
   deduplicateTrips,
   getTripFingerprint,
@@ -53,12 +52,12 @@ export function useAppController() {
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(false);
 
-  const latestStateRef = useRef({
+  const latestSyncRef = useRef({
     trips,
     hasPendingTrips,
     hasPendingRefuels,
   });
-  latestStateRef.current = {
+  latestSyncRef.current = {
     trips,
     hasPendingTrips,
     hasPendingRefuels,
@@ -85,17 +84,15 @@ export function useAppController() {
         if (isCancelled) return;
 
         const {
-          trips: currentLocalTrips,
+          trips: localTrips,
           hasPendingTrips: pendingTrips,
           hasPendingRefuels: pendingRefuels,
-        } = latestStateRef.current;
+        } = latestSyncRef.current;
 
         const cleanCloudTrips = deduplicateTrips(cloudTrips);
-        if (!pendingTrips) {
-          setTrips(cleanCloudTrips);
-        } else {
-          setTrips(mergeTripsWithPriority(cleanCloudTrips, currentLocalTrips));
-        }
+        setTrips(
+          pendingTrips ? mergeTripsWithPriority(cleanCloudTrips, localTrips) : cleanCloudTrips
+        );
 
         if (!pendingRefuels) {
           setRefuelBoxes(cloudBoxes);
@@ -118,9 +115,10 @@ export function useAppController() {
     };
   }, [userId, setTrips, setRefuelBoxes]);
 
-  const enrichedTrips = useMemo(() => {
-    return enrichTripsWithCosts(trips, refuelBoxes);
-  }, [trips, refuelBoxes]);
+  const enrichedTrips = useMemo(
+    () => enrichTripsWithCosts(trips, refuelBoxes),
+    [trips, refuelBoxes]
+  );
 
   const uniqueCategories = useMemo(() => {
     const set = new Set(trips.map((t) => t.category));
@@ -128,47 +126,45 @@ export function useAppController() {
   }, [trips]);
 
   const filteredTrips = useMemo(() => {
+    const query = searchText.trim().toLowerCase();
+    const startTs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : null;
+    const endTs = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : null;
+
     return enrichedTrips.filter((trip) => {
       if (selectedCategory !== 'ALL' && trip.category !== selectedCategory) return false;
       if (selectedBoxId !== 'ALL') {
-        if (!tripMatchesRefuelBox(trip, selectedBoxId)) return false;
+        const linkedBoxId = trip.refuel_box_id || trip.matchedRefuelBox?.id;
+        if (linkedBoxId !== selectedBoxId) return false;
       }
-      if (searchText.trim() !== '') {
-        const query = searchText.toLowerCase();
-        const notesMatch = trip.notes?.toLowerCase().includes(query) || false;
-        if (!notesMatch) return false;
+      if (query) {
+        const haystack = `${trip.notes ?? ''} ${trip.departure_address ?? ''} ${
+          trip.arrival_address ?? ''
+        }`.toLowerCase();
+        if (!haystack.includes(query)) return false;
       }
-      if (startDate) {
-        const tripDate = new Date(trip.departure_time).getTime();
-        const startTimestamp = new Date(`${startDate}T00:00:00`).getTime();
-        if (tripDate < startTimestamp) return false;
-      }
-      if (endDate) {
-        const tripDate = new Date(trip.departure_time).getTime();
-        const endTimestamp = new Date(`${endDate}T23:59:59`).getTime();
-        if (tripDate > endTimestamp) return false;
-      }
+      const tripTime = new Date(trip.departure_time).getTime();
+      if (startTs !== null && tripTime < startTs) return false;
+      if (endTs !== null && tripTime > endTs) return false;
       return true;
     });
   }, [enrichedTrips, selectedCategory, selectedBoxId, searchText, startDate, endDate]);
 
-  const hasActiveFilters = useMemo(() => {
-    return (
+  const hasActiveFilters = useMemo(
+    () =>
       selectedCategory !== 'ALL' ||
       selectedBoxId !== 'ALL' ||
       searchText.trim() !== '' ||
       startDate !== '' ||
-      endDate !== ''
-    );
-  }, [selectedCategory, selectedBoxId, searchText, startDate, endDate]);
+      endDate !== '',
+    [selectedCategory, selectedBoxId, searchText, startDate, endDate]
+  );
 
-  // Gestione Rimborsi Lavoro (5 livelli di granularità)
   const {
     summary: reimbursementSummary,
     filteredPendingSummary: filteredReimbursementSummary,
     reimburseSingleTrip,
     reimburseSelectedTrips,
-    reimburseByRefuelBox,
+    reimburseFromDate,
     reimburseUpToDate,
     reimburseFilteredPeriod,
   } = useReimbursements({
@@ -178,16 +174,18 @@ export function useAppController() {
     onUpdateTripsBatch: updateTripsBatchLocal,
   });
 
-  const { totalCost, totalKm } = useMemo(() => {
-    return filteredTrips.reduce(
-      (acc, trip) => {
-        acc.totalCost += trip.cost || 0;
-        acc.totalKm += trip.distance_km || 0;
-        return acc;
-      },
-      { totalCost: 0, totalKm: 0 }
-    );
-  }, [filteredTrips]);
+  const { totalCost, totalKm } = useMemo(
+    () =>
+      filteredTrips.reduce(
+        (acc, trip) => {
+          acc.totalCost += trip.calculated_cost ?? trip.cost ?? 0;
+          acc.totalKm += trip.distance_km || 0;
+          return acc;
+        },
+        { totalCost: 0, totalKm: 0 }
+      ),
+    [filteredTrips]
+  );
 
   const handleImportParsed = useCallback(
     (parsedTrips: Trip[]) => {
@@ -242,6 +240,7 @@ export function useAppController() {
     loadingSession,
     signOut,
     trips,
+    enrichedTrips,
     refuelBoxes,
     categories,
     selectedCategory,
@@ -269,7 +268,7 @@ export function useAppController() {
     filteredReimbursementSummary,
     reimburseSingleTrip,
     reimburseSelectedTrips,
-    reimburseByRefuelBox,
+    reimburseFromDate,
     reimburseUpToDate,
     reimburseFilteredPeriod,
     handleImportParsed,
@@ -277,6 +276,5 @@ export function useAppController() {
     handleAddRefuelBox,
     handleUpdateRefuelBox,
     handleDeleteMultiple,
-    enrichedTrips,
   };
 }

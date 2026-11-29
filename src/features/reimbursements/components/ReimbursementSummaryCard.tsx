@@ -1,10 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { reimbursementStyles as styles } from '../styles/reimbursementStyles';
 import { formatCurrency } from '../../../shared/utils/formatters';
-import type { RefuelBox } from '../../../shared/types';
 import type { EnrichedTrip } from '../../trips/services/tripMatchingService';
 import {
-  calculatePendingUpToDate,
+  calculatePendingFromDate,
   type ReimbursementSummary,
 } from '../services/reimbursementCalculator';
 
@@ -12,10 +11,8 @@ interface ReimbursementSummaryCardProps {
   trips: EnrichedTrip[];
   summary: ReimbursementSummary;
   filteredSummary: ReimbursementSummary;
-  refuelBoxes: RefuelBox[];
   hasActiveFilters: boolean;
-  onReimburseBox: (boxId: string) => void;
-  onReimburseUpToDate: (cutoffDate: string) => void;
+  onReimburseFromDate: (fromDate: string) => void;
   onReimburseFilteredPeriod: () => void;
 }
 
@@ -23,32 +20,20 @@ export const ReimbursementSummaryCard: React.FC<ReimbursementSummaryCardProps> =
   trips,
   summary,
   filteredSummary,
-  refuelBoxes,
   hasActiveFilters,
-  onReimburseBox,
-  onReimburseUpToDate,
+  onReimburseFromDate,
   onReimburseFilteredPeriod,
 }) => {
-  const [selectedBoxToSettle, setSelectedBoxToSettle] = useState<string>('');
-  const [cutoffDate, setCutoffDate] = useState<string>('');
+  const [fromDate, setFromDate] = useState<string>('');
 
-  const boxesWithPending = refuelBoxes.filter((b) => summary.pendingByBoxId.has(b.id));
-
-  const upToDatePreview = useMemo(
-    () => calculatePendingUpToDate(trips, cutoffDate),
-    [trips, cutoffDate]
+  const fromDateStats = useMemo(
+    () => calculatePendingFromDate(trips, fromDate),
+    [trips, fromDate]
   );
 
-  const handleSettleBox = () => {
-    if (!selectedBoxToSettle) return;
-    onReimburseBox(selectedBoxToSettle);
-    setSelectedBoxToSettle('');
-  };
-
-  const handleSettleUpToDate = () => {
-    if (!cutoffDate || upToDatePreview.count === 0) return;
-    onReimburseUpToDate(cutoffDate);
-    setCutoffDate('');
+  const handleSettleFromDate = () => {
+    if (!fromDate || fromDateStats.count === 0) return;
+    onReimburseFromDate(fromDate);
   };
 
   return (
@@ -65,66 +50,42 @@ export const ReimbursementSummaryCard: React.FC<ReimbursementSummaryCardProps> =
             )
           </span>
         </div>
-        {summary.unallocatedAmount > 0 && (
-          <p className="text-[11px] text-amber-800/80">
-            Di cui {formatCurrency(summary.unallocatedAmount)} su viaggi non ancora coperti da un box rifornimento.
+
+        {fromDate && (
+          <p className="text-xs font-semibold text-amber-900 pt-0.5">
+            Dal {fromDate} in poi da ricevere:{' '}
+            <span className="font-extrabold">{formatCurrency(fromDateStats.amount)}</span>{' '}
+            ({fromDateStats.count}{' '}
+            {fromDateStats.count === 1 ? 'viaggio' : 'viaggi'})
           </p>
         )}
       </div>
 
       {summary.pendingTripsCount > 0 && (
         <div className={styles.controlsGrid}>
-          {/* 1. Salda un intero Box Rifornimento */}
-          {boxesWithPending.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <select
-                value={selectedBoxToSettle}
-                onChange={(e) => setSelectedBoxToSettle(e.target.value)}
-                className={styles.boxSelect}
-              >
-                <option value="">Seleziona Box da saldare...</option>
-                {boxesWithPending.map((box) => {
-                  const info = summary.pendingByBoxId.get(box.id)!;
-                  return (
-                    <option key={box.id} value={box.id}>
-                      {box.notes || 'Rifornimento'} — {formatCurrency(info.amount)} ({info.count} viaggi)
-                    </option>
-                  );
-                })}
-              </select>
-              <button
-                type="button"
-                disabled={!selectedBoxToSettle}
-                onClick={handleSettleBox}
-                className={styles.btnActionPrimary}
-              >
-                Salda Box
-              </button>
-            </div>
-          )}
-
-          {/* 2. Salda tutti i viaggi Lavoro fino a una data specifica */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label htmlFor="reimburse-from-date" className="text-xs font-semibold text-amber-900">
+              Da data:
+            </label>
             <input
+              id="reimburse-from-date"
               type="date"
-              value={cutoffDate}
-              onChange={(e) => setCutoffDate(e.target.value)}
-              aria-label="Salda viaggi fino al"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
               className={styles.boxSelect}
             />
             <button
               type="button"
-              disabled={!cutoffDate || upToDatePreview.count === 0}
-              onClick={handleSettleUpToDate}
-              className={styles.btnActionSecondary}
+              disabled={!fromDate || fromDateStats.count === 0}
+              onClick={handleSettleFromDate}
+              className={styles.btnActionPrimary}
             >
-              {cutoffDate
-                ? `Salda fino al ${cutoffDate} (${formatCurrency(upToDatePreview.amount)} • ${upToDatePreview.count})`
-                : 'Salda fino a data'}
+              {fromDate
+                ? `Salda dal ${fromDate} (${formatCurrency(fromDateStats.amount)})`
+                : 'Salda da data'}
             </button>
           </div>
 
-          {/* 3. Salda l'intero Periodo / Vista Filtrata */}
           {hasActiveFilters && filteredSummary.pendingTripsCount > 0 && (
             <button
               type="button"
