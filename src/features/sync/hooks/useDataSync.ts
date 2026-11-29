@@ -5,30 +5,68 @@ import { SYNC_CONFIG } from '../constants/syncConfig';
 import { useBrowserLifecycleSync } from './useBrowserLifecycleSync';
 import type { PendingItem, SyncStatus } from '../../../shared/types/sync';
 
+function upsertQueueItems<T extends { id: string }>(
+  prevQueue: PendingItem<T>[],
+  updatedItems: T[],
+  now: number
+): PendingItem<T>[] {
+  const next = [...prevQueue];
+
+  for (const updatedItem of updatedItems) {
+    const existingIdx = next.findIndex(
+      (q) => q.id === updatedItem.id && q.action !== 'DELETE'
+    );
+    if (existingIdx > -1) {
+      next[existingIdx] = {
+        ...next[existingIdx],
+        payload: updatedItem,
+        timestamp: now,
+      };
+    } else {
+      next.push({
+        id: updatedItem.id,
+        payload: updatedItem,
+        action: 'UPDATE',
+        timestamp: now,
+      });
+    }
+  }
+
+  return next;
+}
+
 export const useDataSync = <T extends { id: string }>(
   tableName: ValidTableName,
   cacheKey: string,
   autoSyncEnabled: boolean = true
 ) => {
-  const [data, setData] = useState<T[]>(() => {
-    return LocalStorageService.get<T[]>(cacheKey) || [];
-  });
+  const queueCacheKey = `${cacheKey}_queue`;
 
-  const [pendingQueue, setPendingQueue] = useState<PendingItem<T>[]>(() => {
-    return LocalStorageService.get<PendingItem<T>[]>(`${cacheKey}_queue`) || [];
-  });
+  const [data, setData] = useState<T[]>(
+    () => LocalStorageService.get<T[]>(cacheKey) || []
+  );
+
+  const [pendingQueue, setPendingQueue] = useState<PendingItem<T>[]>(
+    () => LocalStorageService.get<PendingItem<T>[]>(queueCacheKey) || []
+  );
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const isSyncingRef = useRef(false);
 
   useEffect(() => {
-    LocalStorageService.set(`${cacheKey}_queue`, pendingQueue);
-  }, [pendingQueue, cacheKey]);
+    LocalStorageService.set(queueCacheKey, pendingQueue);
+  }, [pendingQueue, queueCacheKey]);
 
-  const updateLocalData = useCallback(
-    (newData: T[]) => {
-      setData(newData);
-      LocalStorageService.set(cacheKey, newData);
+  const setSyncedData = useCallback(
+    (updater: T[] | ((prev: T[]) => T[])) => {
+      setData((prev) => {
+        const nextValue =
+          typeof updater === 'function'
+            ? (updater as (current: T[]) => T[])(prev)
+            : updater;
+        LocalStorageService.set(cacheKey, nextValue);
+        return nextValue;
+      });
     },
     [cacheKey]
   );
@@ -42,22 +80,31 @@ export const useDataSync = <T extends { id: string }>(
     setSyncStatus('syncing');
 
     const snapshotToSync = [...pendingQueue];
-    const { success } = await SyncService.syncPendingItems(tableName, snapshotToSync);
 
-    if (success) {
-      setSyncStatus('success');
-      // Rimuove solo gli elementi effettivamente sincronizzati, preservando eventuali nuove aggiunte
-      const syncedIds = new Set(snapshotToSync.map((item) => item.id));
-      setPendingQueue((prev) => prev.filter((item) => !syncedIds.has(item.id)));
-      LocalStorageService.set(SYNC_CONFIG.LAST_SYNC_STORAGE_KEY, Date.now());
-    } else {
+    try {
+      const { success } = await SyncService.syncPendingItems(
+        tableName,
+        snapshotToSync
+      );
+
+      if (success) {
+        setSyncStatus('success');
+        const syncedIds = new Set(snapshotToSync.map((item) => item.id));
+        setPendingQueue((prev) =>
+          prev.filter((item) => !syncedIds.has(item.id))
+        );
+        LocalStorageService.set(SYNC_CONFIG.LAST_SYNC_STORAGE_KEY, Date.now());
+      } else {
+        setSyncStatus('error');
+      }
+    } catch {
       setSyncStatus('error');
+    } finally {
+      isSyncingRef.current = false;
     }
-
-    isSyncingRef.current = false;
   }, [pendingQueue, tableName]);
 
-  // Trigger 1: Smart Batching (immediato sopra soglia CSV, altrimenti debounce 5s)
+  // Trigger 1: Smart Batching (immediato sopra soglia CSV, altrimenti debounce)
   useEffect(() => {
     if (!autoSyncEnabled || pendingQueue.length === 0) return;
 
@@ -81,103 +128,88 @@ export const useDataSync = <T extends { id: string }>(
 
   const addItem = useCallback(
     (newItem: T) => {
-      updateLocalData([newItem, ...data]);
+      setSyncedData((prev) => [newItem, ...prev]);
       setPendingQueue((prev) => [
         ...prev,
-        { id: newItem.id, payload: newItem, action: 'INSERT', timestamp: Date.now() },
+        {
+          id: newItem.id,
+          payload: newItem,
+          action: 'INSERT',
+          timestamp: Date.now(),
+        },
       ]);
     },
-    [data, updateLocalData]
+    [setSyncedData]
   );
 
   const addBatchItems = useCallback(
     (newItems: T[]) => {
-      updateLocalData([...newItems, ...data]);
-      const pendingBatch: PendingItem<T>[] = newItems.map((item) => ({
-        id: item.id,
-        payload: item,
-        action: 'INSERT',
-        timestamp: Date.now(),
-      }));
-      setPendingQueue((prev) => [...prev, ...pendingBatch]);
+      if (newItems.length === 0) return;
+      const now = Date.now();
+      setSyncedData((prev) => [...newItems, ...prev]);
+      setPendingQueue((prev) => [
+        ...prev,
+        ...newItems.map((item) => ({
+          id: item.id,
+          payload: item,
+          action: 'INSERT' as const,
+          timestamp: now,
+        })),
+      ]);
     },
-    [data, updateLocalData]
+    [setSyncedData]
   );
 
   const removeItems = useCallback(
     (idsToRemove: string[]) => {
-      updateLocalData(data.filter((item) => !idsToRemove.includes(item.id)));
-      const deleteQueueItems: PendingItem<T>[] = idsToRemove.map((id) => ({
-        id,
-        payload: { id } as T,
-        action: 'DELETE',
-        timestamp: Date.now(),
-      }));
-      setPendingQueue((prev) => [...prev, ...deleteQueueItems]);
+      if (idsToRemove.length === 0) return;
+      const removeSet = new Set(idsToRemove);
+      const now = Date.now();
+      setSyncedData((prev) => prev.filter((item) => !removeSet.has(item.id)));
+      setPendingQueue((prev) => [
+        ...prev,
+        ...idsToRemove.map((id) => ({
+          id,
+          payload: { id } as T,
+          action: 'DELETE' as const,
+          timestamp: now,
+        })),
+      ]);
     },
-    [data, updateLocalData]
+    [setSyncedData]
   );
 
   const updateItem = useCallback(
     (updatedItem: T) => {
-      updateLocalData(
-        data.map((item) => (item.id === updatedItem.id ? updatedItem : item))
+      setSyncedData((prev) =>
+        prev.map((item) => (item.id === updatedItem.id ? updatedItem : item))
       );
-      setPendingQueue((prev) => {
-        // Se l'item è già in coda come INSERT/UPDATE, aggiorna direttamente il suo payload
-        const existingIndex = prev.findIndex(
-          (q) => q.id === updatedItem.id && q.action !== 'DELETE'
-        );
-        if (existingIndex > -1) {
-          const next = [...prev];
-          next[existingIndex] = {
-            ...next[existingIndex],
-            payload: updatedItem,
-            timestamp: Date.now(),
-          };
-          return next;
-        }
-        return [
-          ...prev,
-          { id: updatedItem.id, payload: updatedItem, action: 'UPDATE', timestamp: Date.now() },
-        ];
-      });
+      setPendingQueue((prev) =>
+        upsertQueueItems(prev, [updatedItem], Date.now())
+      );
     },
-    [data, updateLocalData]
+    [setSyncedData]
   );
 
   const updateBatchItems = useCallback(
     (updatedItems: T[]) => {
       if (updatedItems.length === 0) return;
       const updatesMap = new Map(updatedItems.map((item) => [item.id, item]));
+      const now = Date.now();
 
-      updateLocalData(data.map((item) => updatesMap.get(item.id) ?? item));
-
-      setPendingQueue((prev) => {
-        const next = [...prev];
-        const now = Date.now();
-
-        for (const updatedItem of updatedItems) {
-          const existingIdx = next.findIndex(
-            (q) => q.id === updatedItem.id && q.action !== 'DELETE'
-          );
-          if (existingIdx > -1) {
-            next[existingIdx] = { ...next[existingIdx], payload: updatedItem, timestamp: now };
-          } else {
-            next.push({ id: updatedItem.id, payload: updatedItem, action: 'UPDATE', timestamp: now });
-          }
-        }
-        return next;
-      });
+      setSyncedData((prev) =>
+        prev.map((item) => updatesMap.get(item.id) ?? item)
+      );
+      setPendingQueue((prev) => upsertQueueItems(prev, updatedItems, now));
     },
-    [data, updateLocalData]
+    [setSyncedData]
   );
 
   return {
     data,
     updateItem,
     updateBatchItems,
-    setData: updateLocalData,
+    setData: setSyncedData,
     addItem,
     addBatchItems,
     removeItems,

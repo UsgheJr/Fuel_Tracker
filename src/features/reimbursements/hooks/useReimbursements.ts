@@ -51,8 +51,25 @@ export function useReimbursements({
     [rawTrips, onUpdateTripsBatch]
   );
 
+  const collectPendingTripIds = useCallback(
+    (
+      sourceTrips: EnrichedTrip[],
+      extraFilter?: (trip: EnrichedTrip) => boolean
+    ): Set<string> => {
+      const ids = new Set<string>();
+      for (const trip of sourceTrips) {
+        if (!isPendingReimbursement(trip)) continue;
+        if (extraFilter && !extraFilter(trip)) continue;
+        ids.add(trip.id);
+      }
+      return ids;
+    },
+    []
+  );
+
   const reimburseSingleTrip = useCallback(
     (tripId: string) => {
+      if (!tripId) return;
       markTripIdsAsReimbursed(new Set([tripId]));
     },
     [markTripIdsAsReimbursed]
@@ -60,48 +77,42 @@ export function useReimbursements({
 
   const reimburseSelectedTrips = useCallback(
     (tripIds: string[]) => {
-      const workPendingIds = new Set(
-        enrichedTrips
-          .filter((t) => tripIds.includes(t.id) && isPendingReimbursement(t))
-          .map((t) => t.id)
+      if (tripIds.length === 0) return;
+      const selectedSet = new Set(tripIds);
+      const workPendingIds = collectPendingTripIds(enrichedTrips, (t) =>
+        selectedSet.has(t.id)
       );
       markTripIdsAsReimbursed(workPendingIds);
     },
-    [enrichedTrips, markTripIdsAsReimbursed]
+    [enrichedTrips, collectPendingTripIds, markTripIdsAsReimbursed]
   );
 
   const reimburseFromDate = useCallback(
     (fromDateStr: string) => {
       if (!fromDateStr) return;
-      const ids = new Set(
-        enrichedTrips
-          .filter((t) => isPendingReimbursement(t) && isTripOnOrAfterDate(t, fromDateStr))
-          .map((t) => t.id)
+      const ids = collectPendingTripIds(enrichedTrips, (t) =>
+        isTripOnOrAfterDate(t, fromDateStr)
       );
       markTripIdsAsReimbursed(ids);
     },
-    [enrichedTrips, markTripIdsAsReimbursed]
+    [enrichedTrips, collectPendingTripIds, markTripIdsAsReimbursed]
   );
 
   const reimburseUpToDate = useCallback(
     (cutoffDateStr: string) => {
       if (!cutoffDateStr) return;
-      const ids = new Set(
-        enrichedTrips
-          .filter((t) => isPendingReimbursement(t) && isTripOnOrBeforeDate(t, cutoffDateStr))
-          .map((t) => t.id)
+      const ids = collectPendingTripIds(enrichedTrips, (t) =>
+        isTripOnOrBeforeDate(t, cutoffDateStr)
       );
       markTripIdsAsReimbursed(ids);
     },
-    [enrichedTrips, markTripIdsAsReimbursed]
+    [enrichedTrips, collectPendingTripIds, markTripIdsAsReimbursed]
   );
 
   const reimburseFilteredPeriod = useCallback(() => {
-    const periodTripIds = new Set(
-      filteredTrips.filter(isPendingReimbursement).map((t) => t.id)
-    );
+    const periodTripIds = collectPendingTripIds(filteredTrips);
     markTripIdsAsReimbursed(periodTripIds);
-  }, [filteredTrips, markTripIdsAsReimbursed]);
+  }, [filteredTrips, collectPendingTripIds, markTripIdsAsReimbursed]);
 
   return {
     summary,

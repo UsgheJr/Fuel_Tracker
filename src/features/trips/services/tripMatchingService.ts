@@ -10,6 +10,24 @@ export interface EnrichedTrip extends Trip {
 
 const FALLBACK_PRICE_PER_LITER = 1.859;
 
+function roundCurrency(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function findLatestBoxBeforeOrAtTrip(
+  sortedBoxesAsc: RefuelBox[],
+  tripTime: number
+): RefuelBox | undefined {
+  for (let i = sortedBoxesAsc.length - 1; i >= 0; i -= 1) {
+    const candidate = sortedBoxesAsc[i];
+    const boxTime = new Date(candidate.refuel_date).getTime();
+    if (!Number.isNaN(boxTime) && boxTime <= tripTime) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 function resolvePriceForTrip(
   trip: Trip,
   tripTime: number,
@@ -27,10 +45,7 @@ function resolvePriceForTrip(
   }
 
   if (sortedBoxesAsc.length > 0 && !Number.isNaN(tripTime)) {
-    const latestValidBox = [...sortedBoxesAsc]
-      .reverse()
-      .find((box) => new Date(box.refuel_date).getTime() <= tripTime);
-
+    const latestValidBox = findLatestBoxBeforeOrAtTrip(sortedBoxesAsc, tripTime);
     if (latestValidBox) {
       return {
         pricePerLiter: latestValidBox.price_per_liter ?? FALLBACK_PRICE_PER_LITER,
@@ -58,11 +73,10 @@ function buildBoxDateWarning(
     return { isMismatch: false, warningMessage: '' };
   }
 
+  const formattedDate = new Date(matchedBox.refuel_date).toLocaleDateString('it-IT');
   return {
     isMismatch: true,
-    warningMessage: `Incongruenza: Il box "${matchedBox.notes || 'Rifornimento'}" è del ${new Date(
-      matchedBox.refuel_date
-    ).toLocaleDateString('it-IT')}, successivo alla data del viaggio.`,
+    warningMessage: `Incongruenza: Il box "${matchedBox.notes || 'Rifornimento'}" è del ${formattedDate}, successivo alla data del viaggio.`,
   };
 }
 
@@ -85,7 +99,7 @@ function enrichTripWithCost(
     trip.consumption_unit
   );
 
-  const roundedCost = Math.round(litersNeeded * pricePerLiter * 100) / 100;
+  const roundedCost = roundCurrency(litersNeeded * pricePerLiter);
   const { isMismatch, warningMessage } = buildBoxDateWarning(tripTime, matchedBox);
 
   return {

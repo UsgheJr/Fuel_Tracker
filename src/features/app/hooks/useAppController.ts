@@ -1,7 +1,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { Trip, RefuelBox } from '../../../shared/types';
 import { DEFAULT_CATEGORIES } from '../../../shared/types/categories';
-import { enrichTripsWithCosts } from '../../trips/services/tripMatchingService';
+import {
+  enrichTripsWithCosts,
+  type EnrichedTrip,
+} from '../../trips/services/tripMatchingService';
 import { fetchTrips } from '../../../database/repositories/tripRepository';
 import { fetchRefuels } from '../../../database/repositories/refuelRepository';
 import { useAuth } from '../../auth/hooks/useAuth';
@@ -12,6 +15,49 @@ import {
   getTripFingerprint,
   mergeTripsWithPriority,
 } from '../../trips/services/tripDeduplicator';
+
+const ALL_FILTER_VALUE = 'ALL';
+const START_OF_DAY_SUFFIX = 'T00:00:00';
+const END_OF_DAY_SUFFIX = 'T23:59:59.999';
+
+interface TripFilterCriteria {
+  selectedCategory: string;
+  selectedBoxId: string;
+  normalizedQuery: string;
+  startTs: number | null;
+  endTs: number | null;
+}
+
+function matchesTripFilters(trip: EnrichedTrip, criteria: TripFilterCriteria): boolean {
+  const { selectedCategory, selectedBoxId, normalizedQuery, startTs, endTs } = criteria;
+
+  if (selectedCategory !== ALL_FILTER_VALUE && trip.category !== selectedCategory) {
+    return false;
+  }
+
+  if (selectedBoxId !== ALL_FILTER_VALUE) {
+    const linkedBoxId = trip.refuel_box_id || trip.matchedRefuelBox?.id;
+    if (linkedBoxId !== selectedBoxId) return false;
+  }
+
+  if (normalizedQuery) {
+    const searchableText = [
+      trip.notes ?? '',
+      trip.departure_address ?? '',
+      trip.arrival_address ?? '',
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    if (!searchableText.includes(normalizedQuery)) return false;
+  }
+
+  const tripTime = new Date(trip.departure_time).getTime();
+  if (startTs !== null && tripTime < startTs) return false;
+  if (endTs !== null && tripTime > endTs) return false;
+
+  return true;
+}
 
 export function useAppController() {
   const { session, user, isLoading: loadingSession, signOut } = useAuth();
@@ -44,8 +90,8 @@ export function useAppController() {
   } = refuelsSync;
 
   const [categories] = useState(DEFAULT_CATEGORIES);
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [selectedBoxId, setSelectedBoxId] = useState<string>('ALL');
+  const [selectedCategory, setSelectedCategory] = useState<string>(ALL_FILTER_VALUE);
+  const [selectedBoxId, setSelectedBoxId] = useState<string>(ALL_FILTER_VALUE);
   const [searchText, setSearchText] = useState<string>('');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
@@ -120,39 +166,27 @@ export function useAppController() {
     [trips, refuelBoxes]
   );
 
-  const uniqueCategories = useMemo(() => {
-    const set = new Set(trips.map((t) => t.category));
-    return Array.from(set);
-  }, [trips]);
+  const uniqueCategories = useMemo(
+    () => Array.from(new Set(trips.map((t) => t.category))),
+    [trips]
+  );
 
   const filteredTrips = useMemo(() => {
-    const query = searchText.trim().toLowerCase();
-    const startTs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : null;
-    const endTs = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : null;
+    const criteria: TripFilterCriteria = {
+      selectedCategory,
+      selectedBoxId,
+      normalizedQuery: searchText.trim().toLowerCase(),
+      startTs: startDate ? new Date(`${startDate}${START_OF_DAY_SUFFIX}`).getTime() : null,
+      endTs: endDate ? new Date(`${endDate}${END_OF_DAY_SUFFIX}`).getTime() : null,
+    };
 
-    return enrichedTrips.filter((trip) => {
-      if (selectedCategory !== 'ALL' && trip.category !== selectedCategory) return false;
-      if (selectedBoxId !== 'ALL') {
-        const linkedBoxId = trip.refuel_box_id || trip.matchedRefuelBox?.id;
-        if (linkedBoxId !== selectedBoxId) return false;
-      }
-      if (query) {
-        const haystack = `${trip.notes ?? ''} ${trip.departure_address ?? ''} ${
-          trip.arrival_address ?? ''
-        }`.toLowerCase();
-        if (!haystack.includes(query)) return false;
-      }
-      const tripTime = new Date(trip.departure_time).getTime();
-      if (startTs !== null && tripTime < startTs) return false;
-      if (endTs !== null && tripTime > endTs) return false;
-      return true;
-    });
+    return enrichedTrips.filter((trip) => matchesTripFilters(trip, criteria));
   }, [enrichedTrips, selectedCategory, selectedBoxId, searchText, startDate, endDate]);
 
   const hasActiveFilters = useMemo(
     () =>
-      selectedCategory !== 'ALL' ||
-      selectedBoxId !== 'ALL' ||
+      selectedCategory !== ALL_FILTER_VALUE ||
+      selectedBoxId !== ALL_FILTER_VALUE ||
       searchText.trim() !== '' ||
       startDate !== '' ||
       endDate !== '',
@@ -173,6 +207,24 @@ export function useAppController() {
     filteredTrips,
     onUpdateTripsBatch: updateTripsBatchLocal,
   });
+
+  const reimburseByRefuelBox = useCallback(
+    (boxId: string) => {
+      if (!boxId) return;
+
+      const tripIdsToReimburse = enrichedTrips
+        .filter((trip) => {
+          const linkedBoxId = trip.refuel_box_id || trip.matchedRefuelBox?.id;
+          return linkedBoxId === boxId && !trip.is_reimbursed;
+        })
+        .map((trip) => trip.id);
+
+      if (tripIdsToReimburse.length > 0) {
+        reimburseSelectedTrips(tripIdsToReimburse);
+      }
+    },
+    [enrichedTrips, reimburseSelectedTrips]
+  );
 
   const { totalCost, totalKm } = useMemo(
     () =>
@@ -271,6 +323,7 @@ export function useAppController() {
     reimburseFromDate,
     reimburseUpToDate,
     reimburseFilteredPeriod,
+    reimburseByRefuelBox,
     handleImportParsed,
     handleAddManualTrip,
     handleAddRefuelBox,

@@ -38,7 +38,6 @@ export default function App() {
     hasActiveFilters,
     isManualModalOpen,
     setIsManualModalOpen,
-    reimburseUpToDate,
     enrichedTrips,
     isLoadingDb,
     uniqueCategories,
@@ -53,6 +52,7 @@ export default function App() {
     reimburseSingleTrip,
     reimburseSelectedTrips,
     reimburseByRefuelBox,
+    reimburseFromDate,
     reimburseFilteredPeriod,
     handleImportParsed,
     handleAddManualTrip,
@@ -91,12 +91,14 @@ export default function App() {
               onManualSync={triggerManualSync}
             />
             <button
+              type="button"
               onClick={() => setIsManualModalOpen(true)}
               className={styles.buttonPrimary}
             >
               + Inserisci Viaggio Manuale
             </button>
             <button
+              type="button"
               onClick={() => void signOut(triggerManualSync)}
               className={styles.buttonSecondary}
               title="Esci dall'account"
@@ -123,8 +125,9 @@ export default function App() {
             refuelBoxes={refuelBoxes}
             hasActiveFilters={hasActiveFilters}
             onReimburseBox={reimburseByRefuelBox}
-            onReimburseUpToDate={reimburseUpToDate}
-            onReimburseFilteredPeriod={reimburseFilteredPeriod}          />
+            onReimburseFromDate={reimburseFromDate}
+            onReimburseFilteredPeriod={reimburseFilteredPeriod}
+          />
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

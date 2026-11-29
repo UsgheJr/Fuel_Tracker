@@ -1,5 +1,3 @@
-// src/features/refuels/hooks/useRefuelBox.ts
-
 import { useState } from 'react';
 import type { RefuelBox } from '../../../shared/types/index';
 

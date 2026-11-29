@@ -6,15 +6,41 @@ import type { PendingItem } from '../../../shared/types/sync';
 import type { Trip, RefuelBox } from '../../../shared/types';
 
 export type ValidTableName = keyof Database['public']['Tables'];
+type TableInsertRow<T extends ValidTableName> =
+  Database['public']['Tables'][T]['Insert'];
 
-function formatPayloadForTable(tableName: ValidTableName, item: unknown): Record<string, unknown> {
+function formatPayloadForTable<T extends ValidTableName>(
+  tableName: T,
+  item: unknown
+): TableInsertRow<T> {
   if (tableName === 'trips') {
-    return sanitizeTripForDatabase(item as Trip) as Record<string, unknown>;
+    return sanitizeTripForDatabase(item as Trip) as TableInsertRow<T>;
   }
   if (tableName === 'refuel_boxes') {
-    return mapRefuelBoxToDbInsert(item as RefuelBox) as Record<string, unknown>;
+    return mapRefuelBoxToDbInsert(item as RefuelBox) as TableInsertRow<T>;
   }
-  return item as Record<string, unknown>;
+  return item as TableInsertRow<T>;
+}
+
+function extractDeleteIds<T extends { id: string }>(
+  pendingItems: PendingItem<T>[]
+): string[] {
+  const uniqueIds = new Set<string>();
+  for (const item of pendingItems) {
+    if (item.action === 'DELETE' && item.id) {
+      uniqueIds.add(item.id);
+    }
+  }
+  return Array.from(uniqueIds);
+}
+
+function extractUpsertPayloads<T extends { id: string }, Table extends ValidTableName>(
+  tableName: Table,
+  pendingItems: PendingItem<T>[]
+): TableInsertRow<Table>[] {
+  return pendingItems
+    .filter((item) => item.action === 'INSERT' || item.action === 'UPDATE')
+    .map((item) => formatPayloadForTable(tableName, item.payload));
 }
 
 export class SyncService {
@@ -22,22 +48,20 @@ export class SyncService {
     tableName: ValidTableName,
     pendingItems: PendingItem<T>[]
   ): Promise<{ success: boolean; error: Error | null }> {
-    if (pendingItems.length === 0) return { success: true, error: null };
+    if (pendingItems.length === 0) {
+      return { success: true, error: null };
+    }
 
     try {
-      const deleteIds = pendingItems
-        .filter((item) => item.action === 'DELETE')
-        .map((item) => item.id);
-
-      const upsertPayloads = pendingItems
-        .filter((item) => item.action === 'INSERT' || item.action === 'UPDATE')
-        .map((item) => formatPayloadForTable(tableName, item.payload));
+      const deleteIds = extractDeleteIds(pendingItems);
+      const upsertPayloads = extractUpsertPayloads(tableName, pendingItems);
 
       if (deleteIds.length > 0) {
         const { error: deleteError } = await supabase
           .from(tableName)
           .delete()
           .in('id', deleteIds);
+
         if (deleteError) throw deleteError;
       }
 
@@ -52,7 +76,10 @@ export class SyncService {
       return { success: true, error: null };
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown sync error');
-      console.error(`[SyncService] Errore sincronizzazione tabella ${tableName}:`, error);
+      console.error(
+        `[SyncService] Errore sincronizzazione tabella ${tableName}:`,
+        error
+      );
       return { success: false, error };
     }
   }

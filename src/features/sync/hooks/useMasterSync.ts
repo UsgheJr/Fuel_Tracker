@@ -5,10 +5,25 @@ import { useBrowserLifecycleSync } from './useBrowserLifecycleSync';
 import type { Trip, RefuelBox } from '../../../shared/types';
 import type { SyncStatus } from '../../../shared/types/sync';
 
-export function useMasterSync(userId?: string) {
-  const safeUserSuffix = userId || 'anonymous';
+const ANONYMOUS_USER_SUFFIX = 'anonymous';
 
-  // refuel_boxes (Padre): autoSync gestito dal master
+function resolveUnifiedSyncStatus(
+  tripsStatus: SyncStatus,
+  refuelsStatus: SyncStatus
+): SyncStatus {
+  if (tripsStatus === 'error' || refuelsStatus === 'error') {
+    return 'error';
+  }
+  if (tripsStatus === 'syncing' || refuelsStatus === 'syncing') {
+    return 'syncing';
+  }
+  return 'idle';
+}
+
+export function useMasterSync(userId?: string) {
+  const safeUserSuffix = userId || ANONYMOUS_USER_SUFFIX;
+
+  // refuel_boxes (Padre): autoSync disabilitato per rispettare l'ordine gestito dal master
   const refuelsSync = useDataSync<RefuelBox>(
     'refuel_boxes',
     `app_refuels_cache_${safeUserSuffix}`,
@@ -29,18 +44,17 @@ export function useMasterSync(userId?: string) {
     await tripsSync.triggerManualSync();
   }, [userId, refuelsSync, tripsSync]);
 
-  const unifiedHasPending = tripsSync.hasPendingChanges || refuelsSync.hasPendingChanges;
+  const unifiedHasPending =
+    tripsSync.hasPendingChanges || refuelsSync.hasPendingChanges;
 
-  const unifiedSyncStatus: SyncStatus =
-  tripsSync.syncStatus === 'error' || refuelsSync.syncStatus === 'error'
-    ? 'error'
-    : tripsSync.syncStatus === 'syncing' || refuelsSync.syncStatus === 'syncing'
-    ? 'syncing'
-    : 'idle';
+  const unifiedSyncStatus = resolveUnifiedSyncStatus(
+    tripsSync.syncStatus,
+    refuelsSync.syncStatus
+  );
 
   // Smart Batching centralizzato e ordinato
   useEffect(() => {
-    if (!unifiedHasPending || !userId || unifiedSyncStatus === 'error') return;
+    if (!unifiedHasPending || !userId || unifiedSyncStatus === 'syncing') return;
 
     const timer = setTimeout(() => {
       void triggerUnifiedSync();
