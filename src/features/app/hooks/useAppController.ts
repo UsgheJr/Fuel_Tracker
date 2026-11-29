@@ -78,7 +78,7 @@ export function useAppController() {
     }
 
     void loadDataFromCloud(userId);
-  }, [userId, hasPendingTrips, hasPendingRefuels, setTrips, setRefuelBoxes]);
+  }, [userId, setTrips, setRefuelBoxes]);
 
   const enrichedTrips = useMemo(() => {
     return enrichTripsWithCosts(trips, refuelBoxes);
@@ -131,6 +131,7 @@ export function useAppController() {
     reimburseSingleTrip,
     reimburseSelectedTrips,
     reimburseByRefuelBox,
+    reimburseUpToDate,
     reimburseFilteredPeriod,
   } = useReimbursements({
     rawTrips: trips,
@@ -226,5 +227,7 @@ export function useAppController() {
     handleAddRefuelBox,
     handleUpdateRefuelBox,
     handleDeleteMultiple,
+    enrichedTrips,
+    reimburseUpToDate
   };
 }

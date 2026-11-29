@@ -2,7 +2,8 @@ import { useMemo, useCallback } from 'react';
 import {
   calculateReimbursementSummary,
   isPendingReimbursement,
-  tripMatchesRefuelBox
+  isTripOnOrBeforeDate,
+  tripMatchesRefuelBox,
 } from '../services/reimbursementCalculator';
 import type { Trip } from '../../../shared/types';
 import type { EnrichedTrip } from '../../trips/services/tripMatchingService';
@@ -50,7 +51,7 @@ export function useReimbursements({
     [rawTrips, onUpdateTripsBatch]
   );
 
-  // 1. Granularità Singolo Viaggio
+  // 1. Singolo Viaggio
   const reimburseSingleTrip = useCallback(
     (tripId: string) => {
       markTripIdsAsReimbursed(new Set([tripId]));
@@ -58,7 +59,7 @@ export function useReimbursements({
     [markTripIdsAsReimbursed]
   );
 
-  // 2. Granularità Multipla (selezione manuale da tabella)
+  // 2. Multipla (selezione manuale da tabella)
   const reimburseSelectedTrips = useCallback(
     (tripIds: string[]) => {
       const workPendingIds = new Set(
@@ -71,7 +72,7 @@ export function useReimbursements({
     [enrichedTrips, markTripIdsAsReimbursed]
   );
 
-  // 3. Granularità Intero Box Rifornimento
+  // 3. Intero Box Rifornimento (solo i viaggi lavoro non ancora rimborsati di quel box)
   const reimburseByRefuelBox = useCallback(
     (boxId: string) => {
       const boxTripIds = new Set(
@@ -84,7 +85,21 @@ export function useReimbursements({
     [enrichedTrips, markTripIdsAsReimbursed]
   );
 
-  // 4. Granularità Intero Periodo / Filtri Attivi
+  // 4. Tutti i viaggi Lavoro fino a una data specifica (es. fino al 25 gennaio)
+  const reimburseUpToDate = useCallback(
+    (cutoffDateStr: string) => {
+      if (!cutoffDateStr) return;
+      const upToDateIds = new Set(
+        enrichedTrips
+          .filter((t) => isPendingReimbursement(t) && isTripOnOrBeforeDate(t, cutoffDateStr))
+          .map((t) => t.id)
+      );
+      markTripIdsAsReimbursed(upToDateIds);
+    },
+    [enrichedTrips, markTripIdsAsReimbursed]
+  );
+
+  // 5. Intero Periodo / Filtri Attivi
   const reimburseFilteredPeriod = useCallback(() => {
     const periodTripIds = new Set(
       filteredTrips.filter(isPendingReimbursement).map((t) => t.id)
@@ -98,6 +113,7 @@ export function useReimbursements({
     reimburseSingleTrip,
     reimburseSelectedTrips,
     reimburseByRefuelBox,
+    reimburseUpToDate,
     reimburseFilteredPeriod,
   };
 }

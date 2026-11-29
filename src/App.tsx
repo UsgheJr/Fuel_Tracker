@@ -38,6 +38,8 @@ export default function App() {
     hasActiveFilters,
     isManualModalOpen,
     setIsManualModalOpen,
+    reimburseUpToDate,
+    enrichedTrips,
     isLoadingDb,
     uniqueCategories,
     filteredTrips,
@@ -115,13 +117,14 @@ export default function App() {
         {/* Widget Rimborsi Lavoro ancora da ricevere */}
         {trips.length > 0 && (
           <ReimbursementSummaryCard
+            trips={enrichedTrips}
             summary={reimbursementSummary}
             filteredSummary={filteredReimbursementSummary}
             refuelBoxes={refuelBoxes}
             hasActiveFilters={hasActiveFilters}
             onReimburseBox={reimburseByRefuelBox}
-            onReimburseFilteredPeriod={reimburseFilteredPeriod}
-          />
+            onReimburseUpToDate={reimburseUpToDate}
+            onReimburseFilteredPeriod={reimburseFilteredPeriod}          />
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
