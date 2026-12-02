@@ -1,7 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import type { Trip } from '../../../shared/types';
 import type { TaggedPlace } from '../types/place';
 import { rankFrequentPlaces } from '../services/placeRuleService';
+import { LeafletPlacesMap } from './LeafletPlacesMap';
+import type { GeoCoordinates } from '../services/geocodingService';
 
 export interface TripPlacesMapCardProps {
   trips: Trip[];
@@ -19,8 +21,32 @@ export const TripPlacesMapCard: React.FC<TripPlacesMapCardProps> = ({
   const [label, setLabel] = useState('');
   const [addressPattern, setAddressPattern] = useState('');
   const [category, setCategory] = useState(categories[0] ?? 'Università');
+  const [selectedCoords, setSelectedCoords] = useState<GeoCoordinates | null>(null);
 
   const frequentPlaces = useMemo(() => rankFrequentPlaces(trips, 5), [trips]);
+  const frequentAddresses = useMemo(
+    () => frequentPlaces.map((p) => p.label),
+    [frequentPlaces]
+  );
+
+  const handleMapPointSelected = useCallback(
+    (coords: GeoCoordinates, suggestedAddress: string) => {
+      setSelectedCoords(coords);
+      setAddressPattern(suggestedAddress);
+      if (!label.trim()) {
+        setLabel(suggestedAddress.split(',')[0].trim());
+      }
+    },
+    [label]
+  );
+
+  const handleSelectFrequent = (addr: string) => {
+    setAddressPattern(addr);
+    setSelectedCoords(null);
+    if (!label.trim()) {
+      setLabel(addr.split(',')[0].trim());
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,40 +56,44 @@ export const TripPlacesMapCard: React.FC<TripPlacesMapCardProps> = ({
       label: label.trim() || addressPattern.trim(),
       addressPattern: addressPattern.trim(),
       category: category.trim(),
+      lat: selectedCoords?.lat,
+      lng: selectedCoords?.lng,
     });
 
     setLabel('');
     setAddressPattern('');
+    setSelectedCoords(null);
   };
 
   return (
-    <section className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 space-y-4">
-      <div className="flex items-center justify-between">
+    <section className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-bold text-slate-800">
             Cartina &amp; Etichettatura Posti
           </h2>
           <p className="text-xs text-slate-400">
-            Visualizza i posti più frequentati e associa regole di categoria tramite un unico servizio.
+            Clicca sulla cartina o scegli un luogo frequentato per assegnare automaticamente una categoria ai viaggi.
           </p>
         </div>
-        <span className="text-xs font-medium text-slate-500">
-          {places.length} {places.length === 1 ? 'posto salvato' : 'posti salvati'}
-        </span>
+        <div className="flex items-center gap-3 text-[11px] text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> Etichettati ({places.length})
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> Frequentati
+          </span>
+        </div>
       </div>
 
-      {/* Area cartina: qui puoi montare Leaflet / MapLibre o visualizzazione geografica dedicata */}
-      <div className="h-56 w-full rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center p-4 text-center">
-        <p className="text-xs font-semibold text-slate-700">
-          Vista Cartina Viaggi &amp; Luoghi Etichettati
-        </p>
-        <p className="text-xs text-slate-500 mt-1">
-          Collega qui la libreria cartografica (es. Leaflet + OpenStreetMap) passando{' '}
-          <code className="text-slate-700">trips</code> e <code className="text-slate-700">places</code>.
-        </p>
-      </div>
+      <LeafletPlacesMap
+        places={places}
+        frequentAddresses={frequentAddresses}
+        selectedCoords={selectedCoords}
+        onMapPointSelected={handleMapPointSelected}
+      />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-2">
           <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
             Posti più frequentati
@@ -79,7 +109,7 @@ export const TripPlacesMapCard: React.FC<TripPlacesMapCardProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => setAddressPattern(item.label)}
+                    onClick={() => handleSelectFrequent(item.label)}
                     className="font-semibold text-slate-700 hover:underline text-left truncate"
                     title="Usa questo posto per creare una regola"
                   >
@@ -124,6 +154,11 @@ export const TripPlacesMapCard: React.FC<TripPlacesMapCardProps> = ({
               </option>
             ))}
           </select>
+          {selectedCoords && (
+            <p className="text-[11px] text-emerald-700">
+              Coordinate selezionate: {selectedCoords.lat.toFixed(5)}, {selectedCoords.lng.toFixed(5)}
+            </p>
+          )}
           <button
             type="submit"
             className="w-full text-xs font-semibold bg-slate-800 text-white rounded-lg py-2 px-3 hover:bg-slate-700"
