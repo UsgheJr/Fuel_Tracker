@@ -5,6 +5,8 @@ import {
   enrichTripsWithCosts,
   type EnrichedTrip,
 } from '../../trips/services/tripMatchingService';
+import { applyPlaceRulesToTrips } from '../../places/services/placeRuleService';
+import { useTaggedPlaces } from '../../places/hooks/useTaggedPlaces';
 import { fetchTrips } from '../../../database/repositories/tripRepository';
 import { fetchRefuels } from '../../../database/repositories/refuelRepository';
 import { useAuth } from '../../auth/hooks/useAuth';
@@ -15,6 +17,8 @@ import {
   getTripFingerprint,
   mergeTripsWithPriority,
 } from '../../trips/services/tripDeduplicator';
+
+export type ActiveAppTab = 'overview' | 'map';
 
 const ALL_FILTER_VALUE = 'ALL';
 const START_OF_DAY_SUFFIX = 'T00:00:00';
@@ -89,6 +93,7 @@ export function useAppController() {
     hasPendingChanges: hasPendingRefuels,
   } = refuelsSync;
 
+  const [activeTab, setActiveTab] = useState<ActiveAppTab>('overview');
   const [categories] = useState(DEFAULT_CATEGORIES);
   const [selectedCategory, setSelectedCategory] = useState<string>(ALL_FILTER_VALUE);
   const [selectedBoxId, setSelectedBoxId] = useState<string>(ALL_FILTER_VALUE);
@@ -97,6 +102,11 @@ export function useAppController() {
   const [endDate, setEndDate] = useState<string>('');
   const [isManualModalOpen, setIsManualModalOpen] = useState<boolean>(false);
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(false);
+
+  const { places: taggedPlaces, savePlaceAndApply } = useTaggedPlaces({
+    trips,
+    onUpdateTripsBatch: updateTripsBatchLocal,
+  });
 
   const latestSyncRef = useRef({
     trips,
@@ -241,15 +251,16 @@ export function useAppController() {
 
   const handleImportParsed = useCallback(
     (parsedTrips: Trip[]) => {
+      const classifiedTrips = applyPlaceRulesToTrips(parsedTrips, taggedPlaces);
       const existingFingerprints = new Set(trips.map(getTripFingerprint));
-      const uniqueBatch = deduplicateTrips(parsedTrips).filter(
+      const uniqueBatch = deduplicateTrips(classifiedTrips).filter(
         (t) => !existingFingerprints.has(getTripFingerprint(t))
       );
       if (uniqueBatch.length > 0) {
         addBatchTripsLocal(uniqueBatch);
       }
     },
-    [trips, addBatchTripsLocal]
+    [trips, taggedPlaces, addBatchTripsLocal]
   );
 
   const handleAddManualTrip = useCallback(
@@ -291,9 +302,12 @@ export function useAppController() {
     user,
     loadingSession,
     signOut,
+    activeTab,
+    setActiveTab,
     trips,
     enrichedTrips,
     refuelBoxes,
+    taggedPlaces,
     categories,
     selectedCategory,
     setSelectedCategory,
@@ -324,6 +338,7 @@ export function useAppController() {
     reimburseUpToDate,
     reimburseFilteredPeriod,
     reimburseByRefuelBox,
+    savePlaceAndApply,
     handleImportParsed,
     handleAddManualTrip,
     handleAddRefuelBox,
