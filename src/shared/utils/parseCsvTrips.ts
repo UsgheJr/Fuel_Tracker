@@ -65,7 +65,7 @@ export function parseTripCsvRowArray(row: string[], currentUserId: string): Trip
     fuel_efficiency_kpl: consumptionLitersPer100Km > 0 ? consumptionLitersPer100Km : undefined,
     consumption_unit: 'l/100km',
     category: category,
-    is_rembursable: category.trim().toLowerCase() == 'lavoro',
+    is_reimbursable: category.trim().toLowerCase() == 'lavoro',
     notes: `Da ${departureClean} a ${arrivalClean}`,
   };
 }
