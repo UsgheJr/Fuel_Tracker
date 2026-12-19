@@ -4,6 +4,7 @@ import { reimbursementStyles } from '../../reimbursements/styles/reimbursementSt
 import { formatDateTime, formatCurrency } from '../../../shared/utils/formatters';
 import type { EnrichedTrip } from '../services/tripMatchingService';
 import type { TableDensity } from '../hooks/useTripTable';
+import { isReimbursableTrip } from '../../reimbursements/services/reimbursementCalculator';
 
 interface TripTableRowProps {
   trip: EnrichedTrip;
@@ -21,7 +22,7 @@ export const TripTableRow: React.FC<TripTableRowProps> = ({
   onReimburseSingle,
 }) => {
   const isCompact = density === 'compact';
-  const isWorkCategory = trip.category.trim().toLowerCase() === 'lavoro';
+  const canBeReimbursed = isReimbursableTrip(trip);
 
   const consumptionValue = trip.fuel_efficiency_kpl;
   const consumptionDisplay =
@@ -45,7 +46,7 @@ export const TripTableRow: React.FC<TripTableRowProps> = ({
       <td className={styles.td}>{trip.distance_km} km</td>
       <td className={styles.td}>
         <span className={styles.badgeCategory}>{trip.category}</span>
-        {isWorkCategory && (
+        {canBeReimbursed && (
           <div className="mt-1.5 flex items-center flex-wrap gap-1">
             {trip.is_reimbursed ? (
               <span className={reimbursementStyles.badgeDone}>Rimborsato</span>
