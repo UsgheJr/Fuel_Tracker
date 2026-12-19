@@ -33,8 +33,12 @@ export function isWorkTrip(trip: EnrichedTrip): boolean {
   return trip.category?.trim().toLowerCase() === WORK_CATEGORY_NORMALIZED;
 }
 
+export function isReimbursableTrip(trip: EnrichedTrip): boolean {
+  return Boolean(trip.is_reimbursable) || isWorkTrip(trip);
+}
+
 export function isPendingReimbursement(trip: EnrichedTrip): boolean {
-  return isWorkTrip(trip) && !trip.is_reimbursed;
+  return isReimbursableTrip(trip) && !trip.is_reimbursed;
 }
 
 export function getTripReimbursementAmount(trip: EnrichedTrip): number {

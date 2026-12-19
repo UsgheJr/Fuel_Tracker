@@ -16,6 +16,7 @@ export interface Trip {
   cost?: number;
   category: TripCategory;
   notes?: string;
+  is_rembursable?: boolean;
   is_reimbursed?: boolean;
   reimbursed_at?: string;
   created_at?: string;

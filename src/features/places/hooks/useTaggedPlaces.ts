@@ -58,7 +58,8 @@ export function useTaggedPlaces({
           const changed =
             updatedTrip.category !== trip.category ||
             updatedTrip.is_reimbursed !== trip.is_reimbursed ||
-            updatedTrip.reimbursed_at !== trip.reimbursed_at;
+            updatedTrip.reimbursed_at !== trip.reimbursed_at ||
+            updatedTrip.is_reimbursable !== trip.is_reimbursable;
           return changed ? updatedTrip : null;
         })
         .filter((t): t is Trip => t !== null);

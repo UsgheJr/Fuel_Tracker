@@ -29,16 +29,21 @@ export function findMatchingPlace(
 
 export function applyPlaceRulesToTrip(trip: Trip, places: TaggedPlace[]): Trip {
   const matchedPlace = findMatchingPlace(trip, places);
+  const wasWork = isWorkCategory(trip.category);
   const nextCategory = matchedPlace ? matchedPlace.category : trip.category;
-  const isWork = isWorkCategory(nextCategory);
-  const shouldEnableReimbursement =
-    isWork || Boolean(matchedPlace?.autoMarkReimbursable && isWork);
+
+  const isReimbursable =
+    Boolean(trip.is_reimbursable) ||
+    wasWork ||
+    isWorkCategory(nextCategory) ||
+    Boolean(matchedPlace?.autoMarkReimbursable);
 
   return {
     ...trip,
     category: nextCategory,
-    is_reimbursed: shouldEnableReimbursement ? false : Boolean(trip.is_reimbursed),
-    reimbursed_at: shouldEnableReimbursement ? undefined : trip.reimbursed_at,
+    is_reimbursable: isReimbursable,
+    is_reimbursed: Boolean(trip.is_reimbursed),
+    reimbursed_at: trip.is_reimbursed ? trip.reimbursed_at : undefined,
   };
 }
 
