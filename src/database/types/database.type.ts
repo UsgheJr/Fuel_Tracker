@@ -53,6 +53,7 @@ export interface Database {
           calculated_cost: number | null;
           category: string;
           notes: string | null;
+          is_reimbursable: boolean;
           is_reimbursed: boolean;
           reimbursed_at: string | null;
           created_at?: string;
@@ -72,6 +73,7 @@ export interface Database {
           calculated_cost?: number | null;
           category?: string;
           notes?: string | null;
+          is_reimbursable: boolean;
           is_reimbursed?: boolean;
           reimbursed_at?: string | null;
           created_at?: string;

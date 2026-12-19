@@ -35,6 +35,7 @@ export function sanitizeTripForDatabase(
     refuel_box_id: normalizeNullableString(trip.refuel_box_id),
     category: trip.category,
     notes: normalizeNullableString(trip.notes),
+    is_reimbursable: Boolean(trip.is_reimbursable),
     is_reimbursed: isReimbursed,
     reimbursed_at: isReimbursed
       ? trip.reimbursed_at ?? new Date().toISOString()
